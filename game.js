@@ -57,6 +57,39 @@ const input = {
 };
 
 // ----------------------------------------------------------------------------
+// Phase 4: Cable Sheave Pyrometer Mechanisms
+// ----------------------------------------------------------------------------
+const FILAMENT_STATES = Object.freeze({
+  BLUE: { name: 'blue', color: '#38bdf8', glow: 'rgba(56, 189, 248, 0.55)', label: 'BLUE' },
+  GREEN: { name: 'green', color: '#4ade80', glow: 'rgba(74, 222, 128, 0.55)', label: 'GREEN' },
+  YELLOW: { name: 'yellow', color: '#facc15', glow: 'rgba(250, 204, 21, 0.65)', label: 'YELLOW' },
+  RED: { name: 'red', color: '#f87171', glow: 'rgba(248, 113, 113, 0.75)', label: 'RED' }
+});
+
+function getFilamentState(temp) {
+  if (temp >= 750) return FILAMENT_STATES.RED;
+  if (temp >= 500) return FILAMENT_STATES.YELLOW;
+  if (temp >= 250) return FILAMENT_STATES.GREEN;
+  return FILAMENT_STATES.BLUE;
+}
+
+const sheaveMechanisms = [
+  { id: 1, x: 200, y: 465, radius: 28, temperature: 180, maxTemp: 1000, wheelAngle: 0, active: false },
+  { id: 2, x: 480, y: 465, radius: 28, temperature: 360, maxTemp: 1000, wheelAngle: 0, active: false },
+  { id: 3, x: 760, y: 465, radius: 28, temperature: 620, maxTemp: 1000, wheelAngle: 0, active: false }
+];
+
+function resetSheaveMechanisms() {
+  sheaveMechanisms[0].temperature = 180;
+  sheaveMechanisms[1].temperature = 360;
+  sheaveMechanisms[2].temperature = 620;
+  for (const m of sheaveMechanisms) {
+    m.wheelAngle = 0;
+    m.active = false;
+  }
+}
+
+// ----------------------------------------------------------------------------
 // Input Listeners (Keyboard & Mouse)
 // ----------------------------------------------------------------------------
 window.addEventListener('keydown', (e) => {
@@ -128,6 +161,8 @@ function resetGameVariables() {
   player.animState = 'idle';
   player.animTimer = 0;
   player.angle = 0;
+
+  resetSheaveMechanisms();
 }
 
 function startGame() {
@@ -186,13 +221,34 @@ function update(dt) {
   // Aim pyrometer toward mouse cursor
   player.angle = Math.atan2(input.mouse.y - player.y, input.mouse.x - player.x);
 
-  // Sample interaction: operating the cable sheave pyrometer
-  if (isInteracting) {
-    gameVars.temperature = Math.min(gameVars.maxTemperature, gameVars.temperature + 180 * dt);
-    gameVars.score += Math.round(50 * dt);
-  } else {
-    gameVars.temperature = Math.max(25, gameVars.temperature - 90 * dt);
+  // Update cable sheave pyrometer mechanisms
+  let totalTemp = 0;
+  for (const mech of sheaveMechanisms) {
+    const distToPlayer = Math.hypot(player.x - mech.x, player.y - mech.y);
+    const distToMouse = Math.hypot(input.mouse.x - mech.x, input.mouse.y - mech.y);
+    const playerInRange = distToPlayer <= 80;
+    const mouseOnMech = distToMouse <= mech.radius + 16;
+
+    mech.active = playerInRange || mouseOnMech;
+
+    if (mech.active && isInteracting) {
+      // Hold Space/E/Left-Click to heat up; hold Shift to cool/vent
+      if (input.keys['shift']) {
+        mech.temperature = Math.max(25, mech.temperature - 220 * dt);
+      } else {
+        mech.temperature = Math.min(mech.maxTemp, mech.temperature + 220 * dt);
+        gameVars.score += Math.round(40 * dt);
+      }
+    } else {
+      // Gradual ambient cooling
+      mech.temperature = Math.max(25, mech.temperature - 18 * dt);
+    }
+
+    mech.wheelAngle += (0.8 + (mech.temperature / mech.maxTemp) * 5.5) * dt;
+    totalTemp += mech.temperature;
   }
+
+  gameVars.temperature = totalTemp / sheaveMechanisms.length;
 
   input.mouse.clicked = false;
 }
@@ -220,6 +276,94 @@ function drawBackgroundGrid() {
     ctx.moveTo(0, y);
     ctx.lineTo(CANVAS_WIDTH, y);
     ctx.stroke();
+  }
+}
+
+function drawSheaveMechanisms() {
+  for (const mech of sheaveMechanisms) {
+    const filament = getFilamentState(mech.temperature);
+    const tempRatio = Math.max(0, Math.min(1, mech.temperature / mech.maxTemp));
+
+    ctx.save();
+    ctx.translate(mech.x, mech.y);
+
+    // Pedestal base
+    ctx.fillStyle = '#1e2636';
+    ctx.strokeStyle = mech.active ? '#ffd166' : '#3b475e';
+    ctx.lineWidth = mech.active ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-34, 18, 68, 28, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Filament glow behind sheave wheel
+    const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, mech.radius + 14);
+    glow.addColorStop(0, filament.glow);
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, mech.radius + 14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Spinning cable sheave wheel
+    ctx.save();
+    ctx.rotate(mech.wheelAngle);
+    ctx.strokeStyle = '#9aa8bd';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, mech.radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Spokes
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * -mech.radius, Math.sin(a) * -mech.radius);
+      ctx.lineTo(Math.cos(a) * mech.radius, Math.sin(a) * mech.radius);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Center filament color indicator bulb
+    ctx.fillStyle = filament.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0d111a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Clearly visible temperature indicator bar & readout
+    const barW = 76;
+    const barH = 10;
+    const barX = -barW / 2;
+    const barY = -mech.radius - 28;
+
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.88)';
+    ctx.fillRect(barX - 4, barY - 18, barW + 8, 34);
+    ctx.strokeStyle = '#3b475e';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX - 4, barY - 18, barW + 8, 34);
+
+    ctx.fillStyle = '#1b2230';
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.fillStyle = filament.color;
+    ctx.fillRect(barX, barY, barW * tempRatio, barH);
+
+    ctx.fillStyle = '#f3f5f8';
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${Math.round(mech.temperature)}°C [${filament.label}]`, 0, barY - 5);
+
+    // Interactive prompt when player or cursor is near
+    if (mech.active) {
+      ctx.fillStyle = '#ffd166';
+      ctx.font = '10px monospace';
+      ctx.fillText('HOLD E/SPACE/CLICK (+HEAT) | SHIFT (-COOL)', 0, 60);
+    }
+
+    ctx.restore();
   }
 }
 
@@ -353,10 +497,12 @@ function render() {
   if (gameState === GAME_STATES.MENU) {
     drawOverlay('GANDALO PYROMETER', 'Press ENTER, SPACE, or Click to Start');
   } else if (gameState === GAME_STATES.PLAYING) {
+    drawSheaveMechanisms();
     drawPlayer();
     drawReticle();
     drawHUD();
   } else if (gameState === GAME_STATES.PAUSED) {
+    drawSheaveMechanisms();
     drawPlayer();
     drawHUD();
     drawOverlay('PAUSED', 'Press P or ESC to Resume');
