@@ -30,12 +30,17 @@ const gameVars = {
   fps: 0
 };
 
-// Player / Pyrometer probe variables
+// Player / Cable Sheave Pyrometer Operator
 const player = {
   x: CANVAS_WIDTH / 2,
-  y: CANVAS_HEIGHT / 2,
-  radius: 18,
-  speed: 320,
+  y: CANVAS_HEIGHT - 95,
+  width: 32,
+  height: 52,
+  radius: 20,
+  speed: 260,
+  facing: 1,         // 1 = right, -1 = left
+  animState: 'idle', // 'idle' | 'walking' | 'interacting'
+  animTimer: 0,
   angle: 0,
   color: '#ff6b35'
 };
@@ -118,7 +123,10 @@ function resetGameVariables() {
   gameVars.elapsedTime = 0;
 
   player.x = CANVAS_WIDTH / 2;
-  player.y = CANVAS_HEIGHT / 2;
+  player.y = CANVAS_HEIGHT - 95;
+  player.facing = 1;
+  player.animState = 'idle';
+  player.animTimer = 0;
   player.angle = 0;
 }
 
@@ -147,21 +155,39 @@ function update(dt) {
   if (input.keys['a'] || input.keys['arrowleft']) moveX -= 1;
   if (input.keys['d'] || input.keys['arrowright']) moveX += 1;
 
-  if (moveX !== 0 || moveY !== 0) {
+  const isMoving = moveX !== 0 || moveY !== 0;
+  const isInteracting = input.mouse.isDown || input.keys[' '] || input.keys['e'];
+
+  if (isMoving) {
     const length = Math.hypot(moveX, moveY);
     player.x += (moveX / length) * player.speed * dt;
     player.y += (moveY / length) * player.speed * dt;
+    if (moveX !== 0) {
+      player.facing = moveX > 0 ? 1 : -1;
+    }
   }
 
-  // Clamp player inside canvas bounds
-  player.x = Math.max(player.radius, Math.min(CANVAS_WIDTH - player.radius, player.x));
-  player.y = Math.max(player.radius, Math.min(CANVAS_HEIGHT - player.radius, player.y));
+  // Keep player inside the playable screen
+  const halfW = player.width / 2 + 4;
+  const halfH = player.height / 2 + 4;
+  player.x = Math.max(halfW, Math.min(CANVAS_WIDTH - halfW, player.x));
+  player.y = Math.max(halfH, Math.min(CANVAS_HEIGHT - halfH, player.y));
+
+  // Update character animation state (idle, walking, interacting)
+  player.animTimer += dt;
+  if (isInteracting) {
+    player.animState = 'interacting';
+  } else if (isMoving) {
+    player.animState = 'walking';
+  } else {
+    player.animState = 'idle';
+  }
 
   // Aim pyrometer toward mouse cursor
   player.angle = Math.atan2(input.mouse.y - player.y, input.mouse.x - player.x);
 
-  // Sample interaction: holding mouse or spacebar heats the pyrometer
-  if (input.mouse.isDown || input.keys[' ']) {
+  // Sample interaction: operating the cable sheave pyrometer
+  if (isInteracting) {
     gameVars.temperature = Math.min(gameVars.maxTemperature, gameVars.temperature + 180 * dt);
     gameVars.score += Math.round(50 * dt);
   } else {
@@ -200,18 +226,72 @@ function drawBackgroundGrid() {
 function drawPlayer() {
   ctx.save();
   ctx.translate(player.x, player.y);
-  ctx.rotate(player.angle);
 
-  // Pyrometer body
-  ctx.fillStyle = player.color;
+  const bob =
+    player.animState === 'idle'
+      ? Math.sin(player.animTimer * 3) * 1.5
+      : player.animState === 'walking'
+        ? Math.abs(Math.sin(player.animTimer * 12)) * -3
+        : Math.sin(player.animTimer * 18) * 1;
+
+  const legSwing =
+    player.animState === 'walking' ? Math.sin(player.animTimer * 12) * 7 : 0;
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
   ctx.beginPath();
-  ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+  ctx.ellipse(0, 24, 15, 5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Pyrometer nozzle / aim indicator
-  ctx.fillStyle = '#ffd166';
-  ctx.fillRect(player.radius - 4, -4, 14, 8);
+  // Legs
+  ctx.strokeStyle = '#2b3448';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-5, 8);
+  ctx.lineTo(-5 - legSwing, 22);
+  ctx.moveTo(5, 8);
+  ctx.lineTo(5 + legSwing, 22);
+  ctx.stroke();
 
+  // Torso (insulated operator jacket)
+  ctx.save();
+  ctx.translate(0, bob);
+  ctx.fillStyle = player.color;
+  ctx.beginPath();
+  ctx.roundRect(-11, -10, 22, 22, 5);
+  ctx.fill();
+
+  // Head + safety helmet
+  ctx.fillStyle = '#f4d3b2';
+  ctx.beginPath();
+  ctx.arc(0, -18, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.arc(0, -20, 9, Math.PI, 0);
+  ctx.fill();
+
+  // Goggles
+  ctx.fillStyle = '#4cc9f0';
+  ctx.fillRect(player.facing > 0 ? 1 : -7, -20, 6, 3);
+
+  // Pyrometer / sheave operating arm
+  ctx.save();
+  ctx.rotate(player.angle);
+  ctx.fillStyle = '#8b99ad';
+  ctx.fillRect(6, -3, 18, 6);
+
+  if (player.animState === 'interacting') {
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(26, 0, 5 + Math.sin(player.animTimer * 24) * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.restore();
   ctx.restore();
 }
 
