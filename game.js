@@ -73,20 +73,96 @@ function getFilamentState(temp) {
   return FILAMENT_STATES.BLUE;
 }
 
+const FILAMENT_ORDER = ['blue', 'green', 'yellow', 'red'];
+
+function getRandomFilamentName(exclude) {
+  const choices = FILAMENT_ORDER.filter((f) => f !== exclude);
+  return choices[Math.floor(Math.random() * choices.length)];
+}
+
+function getFilamentByName(name) {
+  return FILAMENT_STATES[name.toUpperCase()] || FILAMENT_STATES.BLUE;
+}
+
 const sheaveMechanisms = [
-  { id: 1, x: 200, y: 465, radius: 28, temperature: 180, maxTemp: 1000, wheelAngle: 0, active: false },
-  { id: 2, x: 480, y: 465, radius: 28, temperature: 360, maxTemp: 1000, wheelAngle: 0, active: false },
-  { id: 3, x: 760, y: 465, radius: 28, temperature: 620, maxTemp: 1000, wheelAngle: 0, active: false }
+  { id: 1, x: 200, y: 465, radius: 28, temperature: 180, maxTemp: 1000, wheelAngle: 0, active: false, selectedColor: 'blue', targetColor: 'green', regulation: 0 },
+  { id: 2, x: 480, y: 465, radius: 28, temperature: 360, maxTemp: 1000, wheelAngle: 0, active: false, selectedColor: 'green', targetColor: 'yellow', regulation: 0 },
+  { id: 3, x: 760, y: 465, radius: 28, temperature: 620, maxTemp: 1000, wheelAngle: 0, active: false, selectedColor: 'yellow', targetColor: 'red', regulation: 0 }
 ];
 
 function resetSheaveMechanisms() {
   sheaveMechanisms[0].temperature = 180;
+  sheaveMechanisms[0].selectedColor = 'blue';
+  sheaveMechanisms[0].targetColor = 'green';
+
   sheaveMechanisms[1].temperature = 360;
+  sheaveMechanisms[1].selectedColor = 'green';
+  sheaveMechanisms[1].targetColor = 'yellow';
+
   sheaveMechanisms[2].temperature = 620;
+  sheaveMechanisms[2].selectedColor = 'yellow';
+  sheaveMechanisms[2].targetColor = 'red';
+
   for (const m of sheaveMechanisms) {
     m.wheelAngle = 0;
     m.active = false;
+    m.regulation = 0;
   }
+}
+
+// ----------------------------------------------------------------------------
+// Phase 5: Solid Colliders (Platforms, Conveyor Belts, Kiln, Obstacles)
+// ----------------------------------------------------------------------------
+const conveyorBelt = {
+  x: 560,
+  y: 520,
+  width: 170,
+  height: 22,
+  offset: 0,
+  speed: 45
+};
+
+const solidObstacles = [
+  // Gondola boarding platform (left)
+  { id: 'gondola_platform', x: 35, y: 390, width: 110, height: 24, color: '#3b475e', label: 'GONDOLA PLATFORM' },
+  // Conveyor belt
+  { id: 'conveyor_belt', x: conveyorBelt.x, y: conveyorBelt.y, width: conveyorBelt.width, height: conveyorBelt.height, color: '#2b3342', label: 'CONVEYOR' },
+  // Industrial kiln station (right)
+  { id: 'kiln_station', x: 775, y: 400, width: 145, height: 110, color: '#2b3342', label: 'KILN STATION' },
+  // Environmental rocky obstacle
+  { id: 'rock_obstacle', x: 320, y: 535, width: 64, height: 34, color: '#2e3748', label: 'ROCK' }
+];
+
+function getAllSolidColliders() {
+  const colliders = [...solidObstacles];
+  for (const mech of sheaveMechanisms) {
+    colliders.push({
+      id: `mech_${mech.id}`,
+      x: mech.x - 34,
+      y: mech.y + 12,
+      width: 68,
+      height: 34
+    });
+  }
+  return colliders;
+}
+
+function rectsOverlap(a, b) {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+function getPlayerHitbox() {
+  return {
+    x: player.x - player.width / 2,
+    y: player.y - player.height / 2,
+    width: player.width,
+    height: player.height
+  };
 }
 
 // ----------------------------------------------------------------------------
@@ -109,6 +185,18 @@ window.addEventListener('keydown', (e) => {
       setState(GAME_STATES.PAUSED);
     } else if (gameState === GAME_STATES.PAUSED) {
       setState(GAME_STATES.PLAYING);
+    }
+  } else if (gameState === GAME_STATES.PLAYING) {
+    const activeMech = sheaveMechanisms.find((m) => m.active);
+    if (activeMech) {
+      if (key === '1') activeMech.selectedColor = 'blue';
+      else if (key === '2') activeMech.selectedColor = 'green';
+      else if (key === '3') activeMech.selectedColor = 'yellow';
+      else if (key === '4') activeMech.selectedColor = 'red';
+      else if (key === 'q') {
+        const idx = FILAMENT_ORDER.indexOf(activeMech.selectedColor);
+        activeMech.selectedColor = FILAMENT_ORDER[(idx + 1) % FILAMENT_ORDER.length];
+      }
     }
   }
 });
@@ -181,7 +269,10 @@ function update(dt) {
 
   gameVars.elapsedTime += dt;
 
-  // Keyboard movement (WASD or Arrow keys)
+  // Animate conveyor belt
+  conveyorBelt.offset = (conveyorBelt.offset + conveyorBelt.speed * dt) % 24;
+
+  // Keyboard movement (WASD or Arrow keys) with axis-separated collision
   let moveX = 0;
   let moveY = 0;
 
@@ -192,11 +283,35 @@ function update(dt) {
 
   const isMoving = moveX !== 0 || moveY !== 0;
   const isInteracting = input.mouse.isDown || input.keys[' '] || input.keys['e'];
+  const colliders = getAllSolidColliders();
 
   if (isMoving) {
     const length = Math.hypot(moveX, moveY);
-    player.x += (moveX / length) * player.speed * dt;
-    player.y += (moveY / length) * player.speed * dt;
+    const dx = (moveX / length) * player.speed * dt;
+    const dy = (moveY / length) * player.speed * dt;
+
+    // Resolve X axis
+    player.x += dx;
+    let box = getPlayerHitbox();
+    for (const c of colliders) {
+      if (rectsOverlap(box, c)) {
+        if (dx > 0) player.x = c.x - player.width / 2;
+        else if (dx < 0) player.x = c.x + c.width + player.width / 2;
+        box = getPlayerHitbox();
+      }
+    }
+
+    // Resolve Y axis
+    player.y += dy;
+    box = getPlayerHitbox();
+    for (const c of colliders) {
+      if (rectsOverlap(box, c)) {
+        if (dy > 0) player.y = c.y - player.height / 2;
+        else if (dy < 0) player.y = c.y + c.height + player.height / 2;
+        box = getPlayerHitbox();
+      }
+    }
+
     if (moveX !== 0) {
       player.facing = moveX > 0 ? 1 : -1;
     }
@@ -232,16 +347,24 @@ function update(dt) {
     mech.active = playerInRange || mouseOnMech;
 
     if (mech.active && isInteracting) {
-      // Hold Space/E/Left-Click to heat up; hold Shift to cool/vent
-      if (input.keys['shift']) {
-        mech.temperature = Math.max(25, mech.temperature - 220 * dt);
+      if (mech.selectedColor === mech.targetColor) {
+        // Matched filament color: regulate the kiln zone
+        mech.regulation = Math.min(1, mech.regulation + 0.75 * dt);
+        gameVars.score += Math.round(80 * dt);
+        if (mech.regulation >= 1) {
+          gameVars.score += 150;
+          gameVars.level += 1;
+          mech.regulation = 0;
+          mech.targetColor = getRandomFilamentName(mech.targetColor);
+        }
       } else {
-        mech.temperature = Math.min(mech.maxTemp, mech.temperature + 220 * dt);
-        gameVars.score += Math.round(40 * dt);
+        // Mismatched filament color: temperature rises faster
+        mech.temperature = Math.min(mech.maxTemp, mech.temperature + 160 * dt);
       }
     } else {
       // Gradual ambient cooling
       mech.temperature = Math.max(25, mech.temperature - 18 * dt);
+      mech.regulation = Math.max(0, mech.regulation - 0.15 * dt);
     }
 
     mech.wheelAngle += (0.8 + (mech.temperature / mech.maxTemp) * 5.5) * dt;
@@ -279,9 +402,44 @@ function drawBackgroundGrid() {
   }
 }
 
+function drawSolidObstacles() {
+  // Gondola platform
+  const plat = solidObstacles[0];
+  ctx.fillStyle = plat.color;
+  ctx.fillRect(plat.x, plat.y, plat.width, plat.height);
+  ctx.strokeStyle = '#6c7a94';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(plat.x, plat.y, plat.width, plat.height);
+
+  // Conveyor belt with animated rollers
+  ctx.fillStyle = '#222938';
+  ctx.fillRect(conveyorBelt.x, conveyorBelt.y, conveyorBelt.width, conveyorBelt.height);
+  ctx.strokeStyle = '#4e596e';
+  ctx.strokeRect(conveyorBelt.x, conveyorBelt.y, conveyorBelt.width, conveyorBelt.height);
+
+  ctx.fillStyle = '#ffd166';
+  for (let rx = conveyorBelt.x + 12 + conveyorBelt.offset; rx < conveyorBelt.x + conveyorBelt.width - 8; rx += 24) {
+    ctx.beginPath();
+    ctx.arc(rx, conveyorBelt.y + conveyorBelt.height / 2, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Environmental rock obstacle
+  const rock = solidObstacles[3];
+  ctx.fillStyle = rock.color;
+  ctx.beginPath();
+  ctx.moveTo(rock.x, rock.y + rock.height);
+  ctx.lineTo(rock.x + 12, rock.y);
+  ctx.lineTo(rock.x + rock.width - 10, rock.y + 4);
+  ctx.lineTo(rock.x + rock.width, rock.y + rock.height);
+  ctx.closePath();
+  ctx.fill();
+}
+
 function drawSheaveMechanisms() {
   for (const mech of sheaveMechanisms) {
-    const filament = getFilamentState(mech.temperature);
+    const filament = getFilamentByName(mech.selectedColor);
+    const targetFilament = getFilamentByName(mech.targetColor);
     const tempRatio = Math.max(0, Math.min(1, mech.temperature / mech.maxTemp));
 
     ctx.save();
@@ -354,13 +512,24 @@ function drawSheaveMechanisms() {
     ctx.fillStyle = '#f3f5f8';
     ctx.font = 'bold 11px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(`${Math.round(mech.temperature)}°C [${filament.label}]`, 0, barY - 5);
+    ctx.fillText(`SEL:${filament.label} | TGT:${targetFilament.label}`, 0, barY - 5);
+
+    // Target color badge & regulation progress
+    ctx.fillStyle = targetFilament.color;
+    ctx.beginPath();
+    ctx.arc(barX + barW - 6, barY - 26, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (mech.regulation > 0) {
+      ctx.fillStyle = '#4ade80';
+      ctx.fillRect(barX, barY + barH + 3, barW * mech.regulation, 4);
+    }
 
     // Interactive prompt when player or cursor is near
     if (mech.active) {
       ctx.fillStyle = '#ffd166';
       ctx.font = '10px monospace';
-      ctx.fillText('HOLD E/SPACE/CLICK (+HEAT) | SHIFT (-COOL)', 0, 60);
+      ctx.fillText('1-4 / Q: SELECT COLOR | HOLD E/SPACE: REGULATE', 0, 60);
     }
 
     ctx.restore();
@@ -497,11 +666,13 @@ function render() {
   if (gameState === GAME_STATES.MENU) {
     drawOverlay('GANDALO PYROMETER', 'Press ENTER, SPACE, or Click to Start');
   } else if (gameState === GAME_STATES.PLAYING) {
+    drawSolidObstacles();
     drawSheaveMechanisms();
     drawPlayer();
     drawReticle();
     drawHUD();
   } else if (gameState === GAME_STATES.PAUSED) {
+    drawSolidObstacles();
     drawSheaveMechanisms();
     drawPlayer();
     drawHUD();
